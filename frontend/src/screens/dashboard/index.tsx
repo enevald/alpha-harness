@@ -4,39 +4,52 @@
  */
 
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { AwardIcon, CopyIcon, CpuIcon, LayersIcon, MaximizeIcon, SendIcon } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
-import { useState, type ReactNode } from 'react'
+import { LineSeries, TickMarkType, type IChartApi, type Time } from 'lightweight-charts'
+import {
+  AwardIcon,
+  CopyIcon,
+  CpuIcon,
+  LayersIcon,
+  MaximizeIcon,
+  RefreshCwIcon,
+  SendIcon,
+} from 'lucide-react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { BRAIN_ALPHA_URL } from '@/screens/pool/api'
-import { today } from '@/api/core'
+import { type ConsultantQuarter, consultant, today } from '@/api/core'
 import type { components } from '@/api/generated'
 import { errorMessage, http } from '@/api/http'
 import { cn } from '@/lib/cn'
 import { fmt } from '@/lib/format'
-
 import { useNow } from '@/lib/now'
 import { useRefetchOn } from '@/lib/ws'
 import { alpha as alphaApi } from '@/screens/alpha/api'
+import { BRAIN_ALPHA_URL } from '@/screens/pool/api'
+import { baseChart } from '@/screens/pool/pnl-chart'
 import { AstInspector, checkFigure } from '@/screens/pool/shared'
 import {
   Badge,
   Button,
+  Chips,
   checkTone,
+  Disclosure,
   Empty,
   ErrorNotice,
   KV,
   Metric,
+  Notice,
   Page,
   Panel,
   Progress,
-  Notice,
   Skeleton,
-  TEXT_TONE,
   signTone,
+  Switch,
+  TEXT_TONE,
   type Tone,
 } from '@/ui/kit'
 import { Sheet } from '@/ui/overlay'
+import { type Column, DataTable } from '@/ui/table'
 import { GettingStarted } from './getting-started'
 import { WorkInFlight } from './work'
 
@@ -45,6 +58,11 @@ type QuarterStanding = components['schemas']['QuarterStanding']
 export function DashboardScreen() {
   const [selectedAlphaId, setSelectedAlphaId] = useState<string | null>(null)
   const day = useQuery({ queryKey: ['today'], queryFn: () => today.get() })
+  const consultantSummary = useQuery({
+    queryKey: ['consultant-summary'],
+    queryFn: consultant.summary,
+    staleTime: 10 * 60 * 1000,
+  })
   useRefetchOn('simulations', ['today'], 10_000)
   const sims = day.data?.simulations
   const submissions = useQuery({
@@ -193,6 +211,8 @@ export function DashboardScreen() {
         />
       </div>
 
+      <ConsultantSummaryPanel query={consultantSummary} />
+
       <WorkInFlight />
       <Panel
         title="Alphas Submitted Today"
@@ -313,6 +333,475 @@ export function DashboardScreen() {
         onClose={() => setSelectedAlphaId(null)}
       />
     </Page>
+  )
+}
+
+type HistoryMetric = { key: string; label: string; shortLabel: string; count?: boolean }
+
+const HISTORY_METRICS: HistoryMetric[] = [
+  { key: 'alphaCount', label: 'Signals', shortLabel: 'Signals', count: true },
+  { key: 'pyramidCount', label: 'Pyramids Completed', shortLabel: 'Pyramids', count: true },
+  {
+    key: 'combinedAlphaPerformance',
+    label: 'Combined Alpha Performance',
+    shortLabel: 'Alpha perf.',
+  },
+  {
+    key: 'combinedSelectedAlphaPerformance',
+    label: 'Combined Selected Alpha Performance',
+    shortLabel: 'Selected',
+  },
+  {
+    key: 'combinedPowerPoolAlphaPerformance',
+    label: 'Combined Power Pool Alpha Performance',
+    shortLabel: 'Power Pool',
+  },
+  {
+    key: 'combinedOsmosisPerformance',
+    label: 'Combined Osmosis Performance',
+    shortLabel: 'Osmosis',
+  },
+]
+const RAW_PERFORMANCE_KEYS = new Set([
+  'combinedAlphaPerformance',
+  'combinedSelectedAlphaPerformance',
+  'combinedPowerPoolAlphaPerformance',
+  'combinedOsmosisPerformance',
+])
+const COMMUNITY_METRIC_KEY = 'communityActivity'
+const METRIC_LABELS: Record<string, string> = {
+  operatorCount: 'Operators',
+  operatorAvg: 'Avg Operators per Alpha',
+  fieldCount: 'Datafields',
+  fieldAvg: 'Avg Datafields per Alpha',
+  communityActivity: 'Community Activity',
+  maxSimulationStreak: 'Max Simulation Streak',
+  completedReferrals: 'Completed Referrals',
+}
+const METRIC_SHORT_LABELS: Record<string, string> = {
+  operatorCount: 'Operators',
+  operatorAvg: 'Avg Ops/Alpha',
+  fieldCount: 'Datafields',
+  fieldAvg: 'Avg Fields/Alpha',
+  communityActivity: 'Community',
+  maxSimulationStreak: 'Max Streak',
+  completedReferrals: 'Referrals',
+}
+const TREND_COLORS = [
+  '#5BC0EB',
+  '#FDE74C',
+  '#BAFF29',
+  '#FE5F55',
+  '#56E39F',
+  '#52DEE5',
+  '#8D86C9',
+  '#C3423F',
+  '#59C9A5',
+  '#9BC53D',
+  '#EF6F6C',
+  '#92DCE5',
+  '#725AC1',
+]
+const countFormat = new Intl.NumberFormat()
+const formatCount = (number: number) => countFormat.format(number)
+const formatPerformance = (number: number) => number.toFixed(2)
+
+const metricColor = (metric: HistoryMetric, metrics: HistoryMetric[]) => {
+  const index = metrics.findIndex((candidate) => candidate.key === metric.key)
+  return TREND_COLORS[index % TREND_COLORS.length] ?? '#FFFFFF'
+}
+
+function recurringMetrics(history: ConsultantQuarter[]): HistoryMetric[] {
+  const known = new Set(HISTORY_METRICS.map((metric) => metric.key))
+  const appearances = new Map<string, number>()
+  for (const quarter of history) {
+    for (const [key, value] of Object.entries(quarter)) {
+      if (typeof value === 'number') appearances.set(key, (appearances.get(key) ?? 0) + 1)
+    }
+  }
+  const additional = [...appearances]
+    .filter(([key, count]) => count > 1 && !known.has(key))
+    .map(([key]): HistoryMetric => ({
+      key,
+      label: METRIC_LABELS[key] ?? humanizeKey(key),
+      shortLabel: METRIC_SHORT_LABELS[key] ?? humanizeKey(key),
+      count: /count|streak|referral/i.test(key),
+    }))
+    .toSorted((a, b) => a.label.localeCompare(b.label))
+  return [...HISTORY_METRICS, ...additional]
+}
+
+function ConsultantSummaryPanel({
+  query,
+}: {
+  query: ReturnType<typeof useQuery<Awaited<ReturnType<typeof consultant.summary>>>>
+}) {
+  const history = useMemo(() => {
+    const performance = query.data?.performance
+    return (performance?.history ?? [])
+      .filter(
+        (
+          quarter,
+        ): quarter is ConsultantQuarter & {
+          quarter: { name?: string | null; startDate: string; endDate?: string | null }
+        } => Boolean(quarter.quarter?.startDate),
+      )
+      .map((quarter) => {
+        const recent = [performance?.current, performance?.previous].find(
+          (item) => item?.quarter?.name === quarter.quarter?.name,
+        )
+        return recent ? { ...quarter, ...recent, quarter: quarter.quarter } : quarter
+      })
+      .toSorted((a, b) => (a.quarter?.startDate ?? '').localeCompare(b.quarter?.startDate ?? ''))
+  }, [query.data?.performance])
+  const allValues = query.data ? consultantValueRows(query.data) : []
+  const metrics = useMemo(() => recurringMetrics(history), [history])
+  return (
+    <Panel
+      title="Consultant Metrics"
+      description="Current summary from BRAIN"
+      actions={
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Refresh consultant metrics"
+          title="Refresh consultant metrics"
+          loading={query.isFetching}
+          onClick={() => void query.refetch()}
+        >
+          {!query.isFetching && <RefreshCwIcon aria-hidden />}
+        </Button>
+      }
+    >
+      {query.isPending ? (
+        <Skeleton className="h-16 w-full" label="Loading consultant metrics" />
+      ) : query.isError ? (
+        <ErrorNotice error={query.error} title="Consultant metrics could not load" />
+      ) : history.length ? (
+        <QuarterHistoryChart
+          metrics={metrics}
+          history={history}
+        />
+      ) : (
+        <Empty title="No consultant metrics returned" />
+      )}
+      {!query.isPending && !query.isError && allValues.length > 0 && (
+        <Disclosure
+          summary={`All BRAIN summary values (${fmt.int(allValues.length)})`}
+          className="mt-4"
+        >
+          <DataTable
+            rows={allValues}
+            columns={SUMMARY_COLUMNS}
+            rowKey={(row) => row.path}
+            label="All consultant summary values"
+            maxHeight="55vh"
+            rowHeight={32}
+          />
+        </Disclosure>
+      )}
+    </Panel>
+  )
+}
+
+type ConsultantValueRow = { path: string; value: string }
+
+const humanizeKey = (key: string) => key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replaceAll('_', ' ')
+
+function consultantValueRows(summary: unknown): ConsultantValueRow[] {
+  const rows: ConsultantValueRow[] = []
+  const formatValue = (value: unknown) => {
+    if (value === null || value === undefined) return '—'
+    if (typeof value === 'number')
+      return new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(value)
+    if (typeof value === 'string' || typeof value === 'boolean') return String(value)
+    return JSON.stringify(value)
+  }
+  const visit = (value: unknown, path: string[]) => {
+    if (Array.isArray(value)) {
+      if (value.length === 0) rows.push({ path: path.join(' · '), value: '[]' })
+      value.forEach((item, index) => {
+        const record = item && typeof item === 'object' ? (item as Record<string, unknown>) : null
+        const quarter = record?.['quarter'] as { name?: unknown } | undefined
+        const itemName =
+          typeof quarter?.name === 'string'
+            ? quarter.name
+            : typeof record?.['region'] === 'string'
+              ? `${record['region']}/D${String(record['delay'] ?? '?')}`
+              : `Item ${index + 1}`
+        visit(item, [...path, itemName])
+      })
+      return
+    }
+    if (value !== null && typeof value === 'object') {
+      const entries = Object.entries(value)
+      if (entries.length === 0) rows.push({ path: path.join(' · '), value: '{}' })
+      for (const [key, child] of entries) {
+        if (key === 'quarter' && child && typeof child === 'object') {
+          for (const [periodKey, periodValue] of Object.entries(child)) {
+            rows.push({
+              path: [...path, 'Quarter', humanizeKey(periodKey)].join(' · '),
+              value: formatValue(periodValue),
+            })
+          }
+        } else {
+          visit(child, [...path, humanizeKey(key)])
+        }
+      }
+      return
+    }
+    rows.push({ path: path.join(' · '), value: formatValue(value) })
+  }
+  visit(summary, [])
+  return rows
+}
+
+const SUMMARY_COLUMNS: Column<ConsultantValueRow>[] = [
+  { key: 'path', header: 'Metric / Period', width: 'minmax(300px,2fr)', cell: (row) => row.path },
+  {
+    key: 'value',
+    header: 'Value',
+    width: 'minmax(120px,1fr)',
+    align: 'right',
+    cell: (row) => row.value,
+  },
+]
+
+function QuarterHistoryChart({
+  metrics,
+  history,
+}: {
+  metrics: HistoryMetric[]
+  history: ConsultantQuarter[]
+}) {
+  const element = useRef<HTMLDivElement>(null)
+  const chartRef = useRef<IChartApi | null>(null)
+  const rawModeRef = useRef(false)
+  const seriesControls = useRef(
+    new Map<
+      string,
+      { setMode: (raw: boolean) => void; setVisible: (visible: boolean) => void }
+    >(),
+  )
+  const [hiddenMetrics, setHiddenMetrics] = useState<Set<string>>(() => new Set())
+  const hiddenMetricsRef = useRef(hiddenMetrics)
+  const seriesVisibility = useRef(new Map<string, (visible: boolean) => void>())
+  const visibleMetrics = metrics.filter((metric) => !hiddenMetrics.has(metric.key))
+  const visibleKeys = new Set(visibleMetrics.map((metric) => metric.key))
+  const rawPerformanceMode =
+    visibleMetrics.length > 0 &&
+    visibleMetrics.every(
+      (metric) => RAW_PERFORMANCE_KEYS.has(metric.key) || metric.key === COMMUNITY_METRIC_KEY,
+    )
+  const communityScaleActive = rawPerformanceMode && visibleKeys.has(COMMUNITY_METRIC_KEY)
+
+  useEffect(() => {
+    rawModeRef.current = rawPerformanceMode
+  }, [rawPerformanceMode])
+
+  useEffect(() => {
+    hiddenMetricsRef.current = hiddenMetrics
+  }, [hiddenMetrics])
+
+  useEffect(() => {
+    const node = element.current
+    if (!node) return
+    const chart = baseChart(node)
+    chartRef.current = chart
+    chart.applyOptions({
+      localization: {
+        priceFormatter: (value: number) => value.toFixed(rawModeRef.current ? 2 : 0),
+      },
+      timeScale: {
+        tickMarkFormatter: (time: Time, type: TickMarkType) => {
+          if (type !== TickMarkType.Month && type !== TickMarkType.Year) return ''
+          const date = String(time)
+          const month = Number(date.slice(5, 7))
+          return `Q${Math.ceil(month / 3)} '${date.slice(2, 4)}`
+        },
+        rightOffset: 0,
+        fixLeftEdge: true,
+        fixRightEdge: true,
+      },
+      handleScroll: false,
+      handleScale: false,
+    })
+    seriesVisibility.current.clear()
+    seriesControls.current.clear()
+    for (const metric of metrics) {
+      const values = history.map((quarter) => {
+        const value = quarter[metric.key]
+        return typeof value === 'number' ? value : null
+      })
+      const finiteValues = values.filter((value): value is number => value !== null)
+      const low = Math.min(...finiteValues)
+      const high = Math.max(...finiteValues)
+      const series = chart.addSeries(LineSeries, {
+        color: metricColor(metric, metrics),
+        priceScaleId:
+          rawModeRef.current && metric.key === COMMUNITY_METRIC_KEY ? 'left' : 'right',
+        lineWidth: 1,
+        pointMarkersVisible: true,
+        pointMarkersRadius: 4,
+        priceLineVisible: false,
+        lastValueVisible: false,
+      })
+      seriesVisibility.current.set(metric.key, (visible) => series.applyOptions({ visible }))
+      const rawPoints = history.flatMap((quarter, index) => {
+        const startDate = quarter.quarter?.startDate
+        if (!startDate) return []
+        const value = values[index]
+        return value === null || value === undefined
+          ? [{ time: startDate as Time }]
+          : [{ time: startDate as Time, value }]
+      })
+      const normalizedPoints = history.flatMap((quarter, index) => {
+          const startDate = quarter.quarter?.startDate
+          if (!startDate) return []
+          const time = startDate as Time
+          const value = values[index]
+          if (value === null || value === undefined) return [{ time }]
+          const relative = high === low ? 50 : ((value - low) / (high - low)) * 100
+          return [{ time, value: relative }]
+      })
+          const usesRawValues =
+            rawModeRef.current &&
+            (RAW_PERFORMANCE_KEYS.has(metric.key) || metric.key === COMMUNITY_METRIC_KEY)
+          series.setData(usesRawValues ? rawPoints : normalizedPoints)
+          series.applyOptions({ visible: !hiddenMetricsRef.current.has(metric.key) })
+      seriesControls.current.set(metric.key, {
+            setMode: (raw) => {
+              const usesRaw = raw && (RAW_PERFORMANCE_KEYS.has(metric.key) || metric.key === COMMUNITY_METRIC_KEY)
+              series.applyOptions({
+                priceScaleId: raw && metric.key === COMMUNITY_METRIC_KEY ? 'left' : 'right',
+              })
+              series.setData(usesRaw ? rawPoints : normalizedPoints)
+            },
+        setVisible: (visible) => series.applyOptions({ visible }),
+      })
+    }
+    chart.priceScale('right').setAutoScale(rawModeRef.current)
+    if (!rawModeRef.current) chart.priceScale('right').setVisibleRange({ from: 0, to: 100 })
+        chart.priceScale('left').applyOptions({
+          visible: rawModeRef.current && !hiddenMetricsRef.current.has(COMMUNITY_METRIC_KEY),
+          autoScale: true,
+          borderVisible: true,
+        })
+    chart.timeScale().fitContent()
+    return () => {
+      seriesVisibility.current.clear()
+      seriesControls.current.clear()
+      chartRef.current = null
+      chart.remove()
+    }
+  }, [history, metrics])
+
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart) return
+    for (const control of seriesControls.current.values()) control.setMode(rawPerformanceMode)
+    chart.applyOptions({
+      localization: {
+        priceFormatter: (value: number) => value.toFixed(rawPerformanceMode ? 2 : 0),
+      },
+    })
+    const scale = chart.priceScale('right')
+    scale.setAutoScale(rawPerformanceMode)
+    if (!rawPerformanceMode) scale.setVisibleRange({ from: 0, to: 100 })
+    chart.priceScale('left').applyOptions({
+      visible: communityScaleActive,
+      autoScale: true,
+      borderVisible: communityScaleActive,
+    })
+  }, [communityScaleActive, rawPerformanceMode])
+
+  useEffect(() => {
+    for (const [key, control] of seriesControls.current) {
+      control.setVisible(!hiddenMetrics.has(key))
+    }
+  }, [hiddenMetrics])
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center gap-2">
+          <Switch
+            checked={communityScaleActive}
+            onChange={(enabled) =>
+              setHiddenMetrics(
+                new Set(
+                  enabled
+                    ? metrics
+                        .filter(
+                          (metric) =>
+                            !RAW_PERFORMANCE_KEYS.has(metric.key) &&
+                            metric.key !== COMMUNITY_METRIC_KEY,
+                        )
+                        .map((metric) => metric.key)
+                    : [],
+                ),
+              )
+            }
+            aria-label="Show performance metrics with community score"
+          />
+          <span className="text-body-compact text-ink-muted">Performance + community</span>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <Chips
+            items={metrics.map((metric) => {
+              const latest = [...history]
+                .reverse()
+                .find((quarter) => typeof quarter[metric.key] === 'number')
+              const value = latest?.[metric.key]
+              const formatted =
+                typeof value === 'number'
+                  ? metric.count
+                    ? formatCount(value)
+                    : formatPerformance(value)
+                  : '—'
+              return {
+                value: metric.key,
+                title: `${metric.label}: ${formatted}`,
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      aria-hidden
+                      className="size-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: metricColor(metric, metrics) }}
+                    />
+                    {metric.shortLabel}
+                    <span className="num text-ink-subtle">{formatted}</span>
+                  </span>
+                ),
+              }
+            })}
+            value={visibleMetrics.map((metric) => metric.key)}
+            onChange={(visible) =>
+              setHiddenMetrics(
+                new Set(
+                  metrics.map((metric) => metric.key).filter((key) => !visible.includes(key)),
+                ),
+              )
+            }
+            label="Visible consultant metrics"
+          />
+        </div>
+      </div>
+      <p className="text-body-compact text-ink-subtle">
+        {communityScaleActive
+          ? 'Performance uses the right scale; Community Activity uses the left scale.'
+          : rawPerformanceMode
+            ? 'The four performance lines share one scale in their original values.'
+          : 'Each line is scaled independently from 0 to 100 across available quarters; legend values show the original metric.'}
+      </p>
+      <div
+        ref={element}
+        role="img"
+        aria-label={`Quarterly trends for ${visibleMetrics.map((metric) => metric.label).join(', ')}`}
+        className="h-[26rem] w-full min-w-0"
+      />
+      {visibleKeys.size === 0 && <Empty title="Turn on a metric to show its trend" />}
+    </div>
   )
 }
 
