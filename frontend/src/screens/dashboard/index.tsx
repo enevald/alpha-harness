@@ -63,6 +63,11 @@ export function DashboardScreen() {
     queryFn: consultant.summary,
     staleTime: 10 * 60 * 1000,
   })
+  const consultantThemes = useQuery({
+    queryKey: ['consultant-themes'],
+    queryFn: consultant.themes,
+    staleTime: 10 * 60 * 1000,
+  })
   useRefetchOn('simulations', ['today'], 10_000)
   const sims = day.data?.simulations
   const submissions = useQuery({
@@ -211,7 +216,7 @@ export function DashboardScreen() {
         />
       </div>
 
-      <ConsultantSummaryPanel query={consultantSummary} />
+      <ConsultantSummaryPanel query={consultantSummary} themesQuery={consultantThemes} />
 
       <WorkInFlight />
       <Panel
@@ -433,8 +438,10 @@ function recurringMetrics(history: ConsultantQuarter[]): HistoryMetric[] {
 
 function ConsultantSummaryPanel({
   query,
+  themesQuery,
 }: {
   query: ReturnType<typeof useQuery<Awaited<ReturnType<typeof consultant.summary>>>>
+  themesQuery: ReturnType<typeof useQuery<Awaited<ReturnType<typeof consultant.themes>>>>
 }) {
   const history = useMemo(() => {
     const performance = query.data?.performance
@@ -485,6 +492,132 @@ function ConsultantSummaryPanel({
       ) : (
         <Empty title="No consultant metrics returned" />
       )}
+      <Disclosure
+        summary={
+          themesQuery.data
+            ? `BRAIN Themes (${fmt.int(themesQuery.data.themes.length)})`
+            : 'BRAIN Themes'
+        }
+        className="mt-4"
+      >
+        {themesQuery.isPending ? (
+          <Skeleton className="h-16 w-full" label="Loading BRAIN themes" />
+        ) : themesQuery.isError ? (
+          <ErrorNotice error={themesQuery.error} title="BRAIN themes could not load" />
+        ) : themesQuery.data.themes.length === 0 ? (
+          <Empty title="No themes available" />
+        ) : (
+          <ul className="divide-y divide-hairline">
+            {themesQuery.data.themes.map((theme) => {
+              const description = theme.description ? themeText(theme.description) : ''
+              const requirements = theme.requirements ? themeText(theme.requirements) : ''
+              const datasets = theme.recommendedDatasets ?? []
+              const articles = theme.recommendedArticles ?? []
+              const isPowerPool = theme.name.includes('Power Pool')
+              const multiplier = description.match(/(?:^|\n)\s*-?\s*(\d+(?:\.\d+)?)\s*x\b/i)?.[1]
+              return (
+                <li key={theme.id} className="flex flex-col gap-4 py-4 first:pt-1 last:pb-1">
+                  <header className="flex flex-wrap items-center gap-2">
+                    <div
+                      className={`inline-flex max-w-full flex-wrap items-center gap-2 rounded-sm border px-2 py-1.5 ${
+                        isPowerPool
+                          ? 'border-hairline-strong bg-surface-2 text-ink'
+                          : 'border-theme-cerulean-edge bg-theme-cerulean text-theme-pale-sky'
+                      }`}
+                    >
+                      {isPowerPool && (
+                        <Badge className="border border-theme-taupe-edge bg-theme-taupe text-theme-pale-sky">
+                          Power Pool
+                        </Badge>
+                      )}
+                      {multiplier && (
+                        <Badge className="border border-theme-golden-pollen-edge bg-theme-golden-pollen-fill text-theme-golden-pollen">
+                          ×{multiplier}
+                        </Badge>
+                      )}
+                      <h3 className="text-body font-semibold">{theme.name}</h3>
+                    </div>
+                  </header>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <section className="min-w-0 border-l-2 border-hairline-strong pl-3">
+                      <h4 className="text-caption font-semibold uppercase tracking-wide text-ink-subtle">
+                        Multiplier
+                      </h4>
+                      <p className="mt-1 whitespace-pre-wrap text-body-compact text-ink-muted">
+                        {description || 'No description provided by BRAIN.'}
+                      </p>
+                    </section>
+                    {requirements && (
+                      <section className="min-w-0 border-l-2 border-hairline-strong pl-3">
+                        <h4 className="text-caption font-semibold uppercase tracking-wide text-ink-subtle">
+                          Requirements
+                        </h4>
+                        <p className="mt-1 whitespace-pre-wrap text-body-compact text-ink-muted">
+                          {requirements}
+                        </p>
+                      </section>
+                    )}
+                  </div>
+                  {datasets.length > 0 && (
+                    <section className="flex flex-col gap-2 border-t border-hairline-subtle pt-3">
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-caption font-semibold uppercase tracking-wide text-ink-subtle">
+                          Recommended datasets
+                        </h4>
+                        <Badge tone="muted">{fmt.int(datasets.length)}</Badge>
+                      </div>
+                      <ul className="flex flex-wrap gap-1.5">
+                        {datasets.map((dataset) => (
+                          <li key={dataset.id}>
+                            <button
+                              type="button"
+                              className="inline-flex items-center rounded-sm border border-theme-cerulean-edge bg-theme-cerulean px-2.5 py-1.5 text-body-compact text-theme-pale-sky transition-colors hover:border-hairline-strong hover:bg-surface-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                              title={`Copy dataset ID ${dataset.id}`}
+                              aria-label={`Copy dataset ID ${dataset.id} (${dataset.name})`}
+                              onClick={() =>
+                                void navigator.clipboard.writeText(dataset.id).then(
+                                  () => toast.success(`Copied ${dataset.id}`),
+                                  (error: unknown) =>
+                                    toast.error(`Could not copy ${dataset.id}`, {
+                                      description: errorMessage(error),
+                                    }),
+                                )
+                              }
+                            >
+                              {dataset.name}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )}
+                  {articles.length > 0 && (
+                    <section className="flex flex-col gap-2 border-t border-hairline-subtle pt-3">
+                      <h4 className="text-caption font-semibold uppercase tracking-wide text-ink-subtle">
+                        Recommended articles
+                      </h4>
+                      <ul className="flex flex-col gap-1 text-body-compact">
+                        {articles.map((article) => (
+                          <li key={article.url}>
+                            <a
+                              className="text-theme-pale-sky underline-offset-2 hover:underline"
+                              href={article.url}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {article.title}
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Disclosure>
       {!query.isPending && !query.isError && allValues.length > 0 && (
         <Disclosure
           summary={`All BRAIN summary values (${fmt.int(allValues.length)})`}
@@ -501,6 +634,17 @@ function ConsultantSummaryPanel({
         </Disclosure>
       )}
     </Panel>
+  )
+}
+
+function themeText(html: string): string {
+  const withLineBreaks = html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|li|div)>/gi, '\n')
+  return (
+    new DOMParser()
+      .parseFromString(withLineBreaks, 'text/html')
+      .body.textContent?.replace(/\r\n?/g, '\n')
+      .replace(/\n[\t ]*\n+/g, '\n')
+      .trim() ?? ''
   )
 }
 

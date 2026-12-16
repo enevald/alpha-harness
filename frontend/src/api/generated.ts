@@ -4,6 +4,66 @@
  */
 
 export interface paths {
+    "/api/alphas/stage2-task": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Stage2 Task
+         * @description Create a bounded scheduler task for a Stage 2 batch of Alpha simulations.
+         */
+        post: operations["create_stage2_task_api_alphas_stage2_task_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alphas/stage2-task/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Simulate Stage2 Bulk
+         * @description Prepare and enqueue a Stage 2 batch as one engine operation.
+         */
+        post: operations["simulate_stage2_bulk_api_alphas_stage2_task_simulate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alphas/stage2-task/{task}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Release Stage2 Task
+         * @description Stop granting new scheduler slots to a finished Stage 2 run.
+         */
+        delete: operations["release_stage2_task_api_alphas_stage2_task__task__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/alphas/summary": {
         parameters: {
             query?: never;
@@ -791,6 +851,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/consultant/themes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Themes
+         * @description Themes available to this account, with their descriptions.
+         */
+        get: operations["themes_api_consultant_themes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/evolution-lab/options": {
         parameters: {
             query?: never;
@@ -1319,6 +1399,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/llm/ollama/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ollama Status
+         * @description Check that the local Ollama server lists the model selected for this harness.
+         */
+        get: operations["ollama_status_api_llm_ollama_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/llm/prompts": {
         parameters: {
             query?: never;
@@ -1349,10 +1449,10 @@ export interface paths {
         };
         /**
          * Providers
-         * @description Every assistant that can answer, and how to get a free key for it.
+         * @description Every assistant that can answer, and how to connect to it.
          *
-         *     All of them are free and need no card — the assistant is optional here, so asking for
-         *     payment details would turn a convenience into a purchase decision.
+         *     Hosted choices have a free tier and Ollama runs locally — the assistant is optional here,
+         *     so asking for payment details would turn a convenience into a purchase decision.
          */
         get: operations["providers_api_llm_providers_get"];
         put?: never;
@@ -3240,6 +3340,26 @@ export interface components {
             /** Competitions */
             competitions: components["schemas"]["Competition"][];
         };
+        /** ConsultantTheme */
+        ConsultantTheme: {
+            /** Description */
+            description: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Recommendedarticles */
+            recommendedArticles?: components["schemas"]["ThemeArticle"][];
+            /** Recommendeddatasets */
+            recommendedDatasets?: components["schemas"]["ThemeDataset"][];
+            /** Requirements */
+            requirements: string | null;
+        };
+        /** ConsultantThemes */
+        ConsultantThemes: {
+            /** Themes */
+            themes: components["schemas"]["ConsultantTheme"][];
+        };
         /** CorrelatedPair */
         CorrelatedPair: {
             /** A */
@@ -3360,6 +3480,8 @@ export interface components {
             subcategory_id: string | null;
             /** Subcategory Name */
             subcategory_name: string | null;
+            /** Underutilized */
+            underutilized: boolean | null;
             /** User Count */
             user_count: number | null;
             /** Value Score */
@@ -3744,6 +3866,8 @@ export interface components {
             settings: {
                 [key: string]: unknown;
             };
+            /** Task */
+            task?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -4137,6 +4261,19 @@ export interface components {
             /** Models */
             models: string[];
         };
+        /** OllamaStatus */
+        OllamaStatus: {
+            /** Error */
+            error: string | null;
+            /** Model */
+            model: string;
+            /** Modelavailable */
+            modelAvailable: boolean;
+            /** Reachable */
+            reachable: boolean;
+            /** Working */
+            working: boolean;
+        };
         /** OperatorDoc */
         OperatorDoc: {
             /** Category */
@@ -4181,6 +4318,8 @@ export interface components {
             correlation?: number | null;
             /** Datafields */
             dataFields?: string[];
+            /** Datesubmitted */
+            dateSubmitted: string | null;
             /** Delay */
             delay: number;
             /** Drawdown */
@@ -5312,6 +5451,39 @@ export interface components {
             /** Universe */
             universe: string | null;
         };
+        /** Stage2BulkAccepted */
+        Stage2BulkAccepted: {
+            /** Outcomes */
+            outcomes: components["schemas"]["Stage2BulkOutcome"][];
+        };
+        /** Stage2BulkOutcome */
+        Stage2BulkOutcome: {
+            /** Alphaid */
+            alphaId: string;
+            /** Alphaidresult */
+            alphaIdResult?: string | null;
+            /** Recordid */
+            recordId: number;
+            /** Status */
+            status: string;
+        };
+        /** Stage2BulkRequest */
+        Stage2BulkRequest: {
+            /** Alphaids */
+            alphaIds: string[];
+            /** Task */
+            task: string;
+        };
+        /** Stage2TaskCreated */
+        Stage2TaskCreated: {
+            /** Task */
+            task: string;
+        };
+        /** Stage2TaskRequest */
+        Stage2TaskRequest: {
+            /** Cores */
+            cores: number;
+        };
         /** StatsItem */
         StatsItem: {
             /**
@@ -5978,6 +6150,20 @@ export interface components {
             problem?: string | null;
             tree?: components["schemas"]["TreeNode"] | null;
         };
+        /** ThemeArticle */
+        ThemeArticle: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** ThemeDataset */
+        ThemeDataset: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** ThreadScope */
         ThreadScope: {
             /** Delay */
@@ -6347,6 +6533,105 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    create_stage2_task_api_alphas_stage2_task_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Stage2TaskRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Stage2TaskCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    simulate_stage2_bulk_api_alphas_stage2_task_simulate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Stage2BulkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Stage2BulkAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    release_stage2_task_api_alphas_stage2_task__task__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     summary_api_alphas_summary_get: {
         parameters: {
             query?: never;
@@ -7406,6 +7691,7 @@ export interface operations {
             query?: {
                 region?: string | null;
                 delay?: number | null;
+                submitted_after?: string | null;
             };
             header?: never;
             path?: never;
@@ -7486,6 +7772,26 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    themes_api_consultant_themes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsultantThemes"];
                 };
             };
         };
@@ -8344,6 +8650,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ollama_status_api_llm_ollama_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OllamaStatus"];
                 };
             };
         };
