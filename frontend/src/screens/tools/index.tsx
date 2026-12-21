@@ -1,4 +1,4 @@
-/** Tools: a three-part guide to every tool. */
+/** Tools: a guide to every tool. */
 
 import { Link } from '@tanstack/react-router'
 import { ArrowUpRightIcon } from 'lucide-react'
@@ -16,8 +16,7 @@ const ABOUT: Record<(typeof TOOL_TABS)[number]['tab'], string> = {
   'focused-simulation': 'Edit one Alpha’s expression and settings, then run a focused simulation.',
 }
 
-/** Each tool's own search params. Both take one and default it to nothing, and a `Link`
- *  cannot infer that through the union of routes. */
+/** Each tool's own search params. A `Link` cannot infer them through the union of routes. */
 const SEARCH = {
   'settings-sampler': { alpha: undefined },
   'submission-planner': { task: undefined },

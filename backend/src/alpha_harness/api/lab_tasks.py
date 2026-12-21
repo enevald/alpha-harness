@@ -11,6 +11,8 @@ import itertools
 import json
 import math
 import re
+import time
+import time
 from typing import Annotated, Any, Literal
 
 import structlog
@@ -35,6 +37,7 @@ from ..labs.objectives import FAILURE, OBJECTIVES, StudyNotFoundError
 from ..labs.params import (
     CORRELATION_BREAKER,
     DECAY_SWEEP,
+    GA_SAMPLER,
     SETTINGS_SAMPLER,
     TASK_SAMPLERS,
     TEMPLATE_SAMPLER,
@@ -117,7 +120,7 @@ class LabTask(Out):
     #: Settings Sampler and the Correlation Breaker vary settings around a fixed expression.
     #: Null for a lab that searches expressions, where there is no single answer.
     expression: str | None = None
-    #: Evolution Lab only: its market's universe, seeds, population and mutation rate.
+    #: Evolution and Optimizer Labs: their market, seeds, population and mutation rate.
     universe: str | None
     universes: list[str] = Field(default_factory=list)
     neutralizations: list[str] = Field(default_factory=list)
@@ -155,7 +158,19 @@ class LabTask(Out):
 
 class LabTasks(Out):
     slots: int
+    total: int
+    offset: int
     tasks: list[LabTask]
+
+
+class TaskSummary(Out):
+    slots: int
+    running_cores: int
+    assigned_cores: int
+    simulations_assigned: int
+    simulated: int
+    waiting: int
+    fresh: int
 
 
 class TaskRemoved(Out):
@@ -294,6 +309,25 @@ async def _rows(state: Any) -> list[Study]:
         )
 
 
+async def _task_page(state: Any, limit: int, offset: int) -> tuple[int, list[Study]]:
+    async with state.db.session() as session:
+        total = await session.scalar(
+            select(func.count()).select_from(Study).where(Study.sampler.in_(TASK_SAMPLERS))
+        )
+        rows = list(
+            (
+                await session.scalars(
+                    select(Study)
+                    .where(Study.sampler.in_(TASK_SAMPLERS))
+                    .order_by(Study.id.desc())
+                    .offset(offset)
+                    .limit(limit)
+                )
+            ).all()
+        )
+    return int(total or 0), rows
+
+
 async def _one(state: Any, task_id: int) -> Study:
     row = await state.optimizer.get(task_id)
     if row is None or row.sampler not in TASK_SAMPLERS:
@@ -319,6 +353,42 @@ async def _datasets_used(state: Any, expression: str | None, candidates: list[st
         and str(row["field_id"]) in fields
     }
     return sorted(found)
+
+
+async def _datasets_used_by_pair(
+    state: Any,
+    pairs: set[tuple[str, tuple[str, ...]]],
+) -> dict[tuple[str, tuple[str, ...]], list[str]]:
+    """Resolve many expression/dataset pairs with one catalog read."""
+    candidates = sorted({dataset for _, datasets in pairs for dataset in datasets})
+    if not candidates:
+        return {pair: [] for pair in pairs}
+    placeholders = ", ".join("?" for _ in candidates)
+    rows = await state.catalog.query(
+        f"SELECT DISTINCT field_id, dataset_id FROM data_field "  # noqa: S608
+        f"WHERE dataset_id IN ({placeholders})",
+        candidates,
+    )
+    field_datasets: dict[str, set[str]] = {}
+    for row in rows:
+        dataset_id = row.get("dataset_id")
+        field_id = row.get("field_id")
+        if dataset_id is not None and field_id is not None:
+            field_datasets.setdefault(str(field_id), set()).add(str(dataset_id))
+
+    out: dict[tuple[str, tuple[str, ...]], list[str]] = {}
+    for expression, datasets in pairs:
+        fields = set(re.findall(r"[A-Za-z0-9_]+", expression))
+        allowed = set(datasets)
+        out[(expression, datasets)] = sorted(
+            {
+                dataset
+                for field in fields
+                for dataset in field_datasets.get(field, set())
+                if dataset in allowed
+            }
+        )
+    return out
 
 
 async def _progress(state: Any, ids: list[int]) -> dict[int, dict[str, Any]]:
@@ -413,7 +483,11 @@ def _task(row: Study, progress: dict[str, Any]) -> LabTask:
             "id": row.id,
             "name": row.label,
             "lab": row.sampler,
-            "labName": TASK_SAMPLERS.get(row.sampler, row.sampler),
+            "labName": (
+                "Optimizer Lab"
+                if row.sampler == GA_SAMPLER and params.get("optimizer")
+                else TASK_SAMPLERS.get(row.sampler, row.sampler)
+            ),
             "templateName": row.template_name if template else None,
             "template": row.template_source if template else None,
             "status": row.status,
@@ -469,12 +543,87 @@ async def _payload(state: Any, task_id: int) -> LabTask:
     return _task(row, (await _progress(state, [row.id]))[row.id])
 
 
+_task_summary_cache: tuple[float, TaskSummary] | None = None
+_task_summary_lock = asyncio.Lock()
+_task_page_cache: dict[tuple[int, int], tuple[float, LabTasks]] = {}
+_task_page_lock = asyncio.Lock()
+TASK_PAGE_CACHE_SECONDS = 2.0
+
+
+@router.get("/summary")
+async def task_summary(state: State) -> TaskSummary:
+    global _task_summary_cache
+    now = time.monotonic()
+    if _task_summary_cache is not None:
+        expires_at, summary = _task_summary_cache
+        if now < expires_at:
+            return summary
+
+    async with _task_summary_lock:
+        now = time.monotonic()
+        if _task_summary_cache is not None:
+            expires_at, summary = _task_summary_cache
+            if now < expires_at:
+                return summary
+
+        rows = await _rows(state)
+        open_rows = [row for row in rows if row.status not in (StudyStatus.COMPLETE, StudyStatus.FAILED)]
+        progress = await _progress(state, [row.id for row in open_rows])
+        simulated = 0
+        simulations_assigned = 0
+        for row in open_rows:
+            progress_row = progress[row.id]
+            states = progress_row["states"]
+            told = states.get(TrialState.COMPLETE, 0) + states.get(TrialState.FAIL, 0)
+            simulations_assigned += row.max_trials
+            simulated += told - progress_row["free"] - progress_row["fullRuns"]
+
+        summary = TaskSummary(
+            slots=state.engine.slots,
+            running_cores=sum(scheduler.cores_of(row) for row in open_rows if row.status == StudyStatus.RUNNING),
+            assigned_cores=sum(scheduler.cores_of(row) for row in open_rows),
+            simulations_assigned=simulations_assigned,
+            simulated=simulated,
+            waiting=sum(row.status == StudyStatus.QUEUED for row in open_rows),
+            fresh=sum(row.status == StudyStatus.IDLE for row in rows),
+        )
+        _task_summary_cache = (time.monotonic() + 30.0, summary)
+        return summary
+
+
 @router.get("")
-async def list_tasks(state: State) -> LabTasks:
-    """Every task, newest first, and the slots they share."""
-    rows = await _rows(state)
-    progress = await _progress(state, [r.id for r in rows])
-    return LabTasks(slots=state.engine.slots, tasks=[_task(r, progress[r.id]) for r in rows])
+async def list_tasks(
+    state: State,
+    limit: Annotated[int, Query(ge=1, le=50)] = 30,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> LabTasks:
+    """A newest-first task batch and the slots the tasks share."""
+    key = (limit, offset)
+    now = time.monotonic()
+    cached = _task_page_cache.get(key)
+    if cached is not None:
+        expires_at, page = cached
+        if now < expires_at:
+            return page
+
+    async with _task_page_lock:
+        now = time.monotonic()
+        cached = _task_page_cache.get(key)
+        if cached is not None:
+            expires_at, page = cached
+            if now < expires_at:
+                return page
+
+        total, rows = await _task_page(state, limit, offset)
+        progress = await _progress(state, [r.id for r in rows])
+        page = LabTasks(
+            slots=state.engine.slots,
+            total=total,
+            offset=offset,
+            tasks=[_task(r, progress[r.id]) for r in rows],
+        )
+        _task_page_cache[key] = (time.monotonic() + TASK_PAGE_CACHE_SECONDS, page)
+        return page
 
 
 async def _queue(state: Any, ids: list[int]) -> None:
@@ -656,6 +805,28 @@ async def stop_prod_correlation(state: State) -> None:
 async def power_pool_correlation_for(body: AlphaIds, state: State) -> PowerPoolCorrelation:
     """The same measurement over an explicit set of Alphas, for the panes that span tasks."""
     return await _power_pool(state, body.alpha_ids)
+
+
+@router.get("/position/{task_id}")
+async def task_position(
+    task_id: int,
+    state: State,
+    limit: Annotated[int, Query(ge=1, le=50)] = 30,
+) -> dict[str, int]:
+    """The newest-first page offset containing one task."""
+    async with state.db.session() as session:
+        newer = await session.scalar(
+            select(func.count())
+            .select_from(Study)
+            .where(Study.sampler.in_(TASK_SAMPLERS), Study.id > task_id)
+        )
+    return {"offset": (int(newer or 0) // limit) * limit}
+
+
+@router.get("/{task_id}")
+async def get_task(task_id: int, state: State) -> LabTask:
+    """Read one task directly, outside the paginated list."""
+    return await _payload(state, task_id)
 
 
 @router.post("/{task_id}/run")
@@ -971,6 +1142,9 @@ class TaskAlpha(RankedAlpha):
 
 #: Ids per ``IN`` list, under SQLite's cap on bound variables.
 TRIAL_CHUNK = 900
+SUBMITTABLE_CACHE_SECONDS = 30.0
+_submittable_cache: tuple[float, list[TaskAlpha]] | None = None
+_submittable_lock = asyncio.Lock()
 
 #: (Trial id, its Alpha) -> refused when it was simulated. A finished trial's own checks never
 #: change, and judging every one again on each refresh decoded tens of thousands of check
@@ -1001,15 +1175,17 @@ async def _not_refused(session: Any, ids: list[tuple[int, str | None]]) -> list[
     return [i for i, alpha_id in ids if not _REFUSED.get((i, alpha_id), False)]
 
 
-@router.get("/submittable")
-async def submittable_alphas(state: State) -> list[TaskAlpha]:
+async def _submittable_alphas_uncached(state: State) -> list[TaskAlpha]:
     """Every Alpha from every task that nothing BRAIN reports refuses: each check PASS, WARNING
     or PENDING, apart from the ones that never gate (``vault.yields.IGNORED_CHECKS``).
 
     Judged on the vault's checks where it has them, as a task's own list is. Each Alpha once,
     from the task that found it first.
     """
+    started = time.perf_counter()
+    stages: dict[str, float] = {}
     tasks = {row.id: row for row in await _rows(state)}
+    stages["rows"] = time.perf_counter() - started
     async with state.db.session() as session:
         ids = list(
             (
@@ -1031,15 +1207,32 @@ async def submittable_alphas(state: State) -> list[TaskAlpha]:
         trials: list[Trial] = []
         for chunk in itertools.batched(kept, TRIAL_CHUNK, strict=False):
             trials += (await session.scalars(select(Trial).where(Trial.id.in_(chunk)))).all()
+    stages["trials"] = time.perf_counter() - started - stages["rows"]
     trials.sort(key=lambda t: (t.study_id, t.number))
     stored = await state.alphas.by_ids(list({str(t.alpha_id) for t in trials}))
+    stages["vault"] = time.perf_counter() - started - stages["rows"] - stages["trials"]
     current = {a: checks_of(r.get("checks")) for a, r in stored.items() if r.get("checks")}
+    prod_started = time.perf_counter()
     prod = await _prod_correlations(state, list(stored), current)
+    stages["prod"] = time.perf_counter() - prod_started
     by_trial = {t.id: t.study_id for t in trials}
-    dataset_cache: dict[tuple[str, tuple[str, ...]], list[str]] = {}
-    out: list[TaskAlpha] = []
+    ranked_rows = ranked(trials, current)
     seen: set[str] = set()
-    for r in ranked(trials, current):
+    pairs: set[tuple[str, tuple[str, ...]]] = set()
+    for r in ranked_rows:
+        if not r["submittable"]:
+            continue
+        alpha_id = str(r["alphaId"])
+        if alpha_id in seen:
+            continue
+        task = tasks[by_trial[r["trialId"]]]
+        candidates = tuple(sorted(set((task.sampler_params or {}).get("datasetIds") or [])))
+        pairs.add((str(r.get("expression") or ""), candidates))
+        seen.add(alpha_id)
+    dataset_cache = await _datasets_used_by_pair(state, pairs)
+    out: list[TaskAlpha] = []
+    seen = set()
+    for r in ranked_rows:
         alpha_id = str(r["alphaId"])
         if not r["submittable"] or alpha_id in seen:
             continue
@@ -1049,10 +1242,6 @@ async def submittable_alphas(state: State) -> list[TaskAlpha]:
         expression = r.get("expression")
         candidates = tuple(sorted(set((task.sampler_params or {}).get("datasetIds") or [])))
         dataset_key = (str(expression or ""), candidates)
-        if dataset_key not in dataset_cache:
-            dataset_cache[dataset_key] = await _datasets_used(
-                state, expression, list(candidates)
-            )
         out.append(
             TaskAlpha.model_validate(
                 r
@@ -1072,4 +1261,30 @@ async def submittable_alphas(state: State) -> list[TaskAlpha]:
                 }
             )
         )
+    stages["ranking_datasets"] = time.perf_counter() - started - sum(
+        value for name, value in stages.items() if name != "ranking_datasets"
+    )
+    log.info("submittable.stage", duration=time.perf_counter() - started, stages=stages, rows=len(out))
     return out
+
+
+@router.get("/submittable")
+async def submittable_alphas(state: State) -> list[TaskAlpha]:
+    global _submittable_cache
+    now = time.monotonic()
+    if _submittable_cache is not None:
+        expires_at, rows = _submittable_cache
+        if now < expires_at:
+            log.info("submittable.cache_hit", rows=len(rows))
+            return rows
+
+    async with _submittable_lock:
+        now = time.monotonic()
+        if _submittable_cache is not None:
+            expires_at, rows = _submittable_cache
+            if now < expires_at:
+                log.info("submittable.cache_hit", rows=len(rows))
+                return rows
+        rows = await _submittable_alphas_uncached(state)
+        _submittable_cache = (time.monotonic() + SUBMITTABLE_CACHE_SECONDS, rows)
+        return rows
