@@ -94,6 +94,15 @@ async def summary(state: State) -> dict[str, Any]:
     return await state.endpoints.consultant_summary()
 
 
+@router.get("/leaderboard")
+async def leaderboard(state: State) -> dict[str, Any]:
+    """Consultant leaderboard metrics for the signed-in BRAIN account."""
+    user_id = state.auth.session.user_id
+    if not user_id:
+        return {}
+    return await state.endpoints.consultant_leaderboard(user_id)
+
+
 @router.get("/themes")
 async def themes(state: State) -> ConsultantThemes:
     """Themes available to this account, with their descriptions."""

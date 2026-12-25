@@ -335,6 +335,13 @@ class BrainEndpoints:
         r = await self.client.request("GET", "/users/self/consultant/summary")
         return r.body if isinstance(r.body, dict) else {}
 
+    async def consultant_leaderboard(self, user_id: str) -> dict[str, Any]:
+        """Consultant leaderboard metrics for one BRAIN user."""
+        r = await self.client.request(
+            "GET", "/consultant/boards/leader", params={"user": user_id}
+        )
+        return r.body if isinstance(r.body, dict) else {}
+
     async def themes(self) -> list[dict[str, Any]]:
         """Themes available to the authenticated user."""
         r = await self.client.request("GET", "/users/self/themes")

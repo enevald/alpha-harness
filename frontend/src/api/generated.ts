@@ -831,6 +831,26 @@ export interface paths {
         patch: operations["update_osmosis_points_api_consultant_allocations__alpha_id__patch"];
         trace?: never;
     };
+    "/api/consultant/leaderboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Leaderboard
+         * @description Consultant leaderboard metrics for the signed-in BRAIN account.
+         */
+        get: operations["leaderboard_api_consultant_leaderboard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/consultant/summary": {
         parameters: {
             query?: never;
@@ -994,9 +1014,29 @@ export interface paths {
         };
         /**
          * List Tasks
-         * @description Every task, newest first, and the slots they share.
+         * @description A newest-first task batch and the slots the tasks share.
          */
         get: operations["list_tasks_api_lab_tasks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lab-tasks/position/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Task Position
+         * @description The newest-first page offset containing one task.
+         */
+        get: operations["task_position_api_lab_tasks_position__task_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1123,15 +1163,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Submittable Alphas
-         * @description Every Alpha from every task that nothing BRAIN reports refuses: each check PASS, WARNING
-         *     or PENDING, apart from the ones that never gate (``vault.yields.IGNORED_CHECKS``).
-         *
-         *     Judged on the vault's checks where it has them, as a task's own list is. Each Alpha once,
-         *     from the task that found it first.
-         */
+        /** Submittable Alphas */
         get: operations["submittable_alphas_api_lab_tasks_submittable_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lab-tasks/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Task Summary */
+        get: operations["task_summary_api_lab_tasks_summary_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1147,7 +1197,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Task
+         * @description Read one task directly, outside the paginated list.
+         */
+        get: operations["get_task_api_lab_tasks__task_id__get"];
         put?: never;
         post?: never;
         /**
@@ -4148,10 +4202,14 @@ export interface components {
         };
         /** LabTasks */
         LabTasks: {
+            /** Offset */
+            offset: number;
             /** Slots */
             slots: number;
             /** Tasks */
             tasks: components["schemas"]["LabTask"][];
+            /** Total */
+            total: number;
         };
         /** LastSync */
         LastSync: {
@@ -5966,6 +6024,23 @@ export interface components {
             /** Removed */
             removed: number;
         };
+        /** TaskSummary */
+        TaskSummary: {
+            /** Assignedcores */
+            assignedCores: number;
+            /** Fresh */
+            fresh: number;
+            /** Runningcores */
+            runningCores: number;
+            /** Simulated */
+            simulated: number;
+            /** Simulationsassigned */
+            simulationsAssigned: number;
+            /** Slots */
+            slots: number;
+            /** Waiting */
+            waiting: number;
+        };
         /** TasksSummary */
         TasksSummary: {
             /** Busy */
@@ -7759,6 +7834,28 @@ export interface operations {
             };
         };
     };
+    leaderboard_api_consultant_leaderboard_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     summary_api_consultant_summary_get: {
         parameters: {
             query?: never;
@@ -7973,7 +8070,10 @@ export interface operations {
     };
     list_tasks_api_lab_tasks_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7987,6 +8087,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LabTasks"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    task_position_api_lab_tasks_position__task_id__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -8144,6 +8288,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskAlpha"][];
+                };
+            };
+        };
+    };
+    task_summary_api_lab_tasks_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskSummary"];
+                };
+            };
+        };
+    };
+    get_task_api_lab_tasks__task_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -5,7 +5,7 @@
 
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { LineSeries, TickMarkType, type IChartApi, type Time } from 'lightweight-charts'
+import { type IChartApi, LineSeries, TickMarkType, type Time } from 'lightweight-charts'
 import {
   AwardIcon,
   CopyIcon,
@@ -43,8 +43,8 @@ import {
   Panel,
   Progress,
   Skeleton,
-  signTone,
   Switch,
+  signTone,
   TEXT_TONE,
   type Tone,
 } from '@/ui/kit'
@@ -61,6 +61,11 @@ export function DashboardScreen() {
   const consultantSummary = useQuery({
     queryKey: ['consultant-summary'],
     queryFn: consultant.summary,
+    staleTime: 10 * 60 * 1000,
+  })
+  const consultantLeaderboard = useQuery({
+    queryKey: ['consultant-leaderboard'],
+    queryFn: consultant.leaderboard,
     staleTime: 10 * 60 * 1000,
   })
   const consultantThemes = useQuery({
@@ -216,7 +221,11 @@ export function DashboardScreen() {
         />
       </div>
 
-      <ConsultantSummaryPanel query={consultantSummary} themesQuery={consultantThemes} />
+      <ConsultantSummaryPanel
+        query={consultantSummary}
+        leaderboardQuery={consultantLeaderboard}
+        themesQuery={consultantThemes}
+      />
 
       <WorkInFlight />
       <Panel
@@ -333,10 +342,7 @@ export function DashboardScreen() {
           </>
         )}
       </Panel>
-      <SubmittedAlphaSheet
-        alphaId={selectedAlphaId}
-        onClose={() => setSelectedAlphaId(null)}
-      />
+      <SubmittedAlphaSheet alphaId={selectedAlphaId} onClose={() => setSelectedAlphaId(null)} />
     </Page>
   )
 }
@@ -426,21 +432,25 @@ function recurringMetrics(history: ConsultantQuarter[]): HistoryMetric[] {
   }
   const additional = [...appearances]
     .filter(([key, count]) => count > 1 && !known.has(key))
-    .map(([key]): HistoryMetric => ({
-      key,
-      label: METRIC_LABELS[key] ?? humanizeKey(key),
-      shortLabel: METRIC_SHORT_LABELS[key] ?? humanizeKey(key),
-      count: /count|streak|referral/i.test(key),
-    }))
+    .map(
+      ([key]): HistoryMetric => ({
+        key,
+        label: METRIC_LABELS[key] ?? humanizeKey(key),
+        shortLabel: METRIC_SHORT_LABELS[key] ?? humanizeKey(key),
+        count: /count|streak|referral/i.test(key),
+      }),
+    )
     .toSorted((a, b) => a.label.localeCompare(b.label))
   return [...HISTORY_METRICS, ...additional]
 }
 
 function ConsultantSummaryPanel({
   query,
+  leaderboardQuery,
   themesQuery,
 }: {
   query: ReturnType<typeof useQuery<Awaited<ReturnType<typeof consultant.summary>>>>
+  leaderboardQuery: ReturnType<typeof useQuery<Awaited<ReturnType<typeof consultant.leaderboard>>>>
   themesQuery: ReturnType<typeof useQuery<Awaited<ReturnType<typeof consultant.themes>>>>
 }) {
   const history = useMemo(() => {
@@ -463,6 +473,13 @@ function ConsultantSummaryPanel({
   }, [query.data?.performance])
   const allValues = query.data ? consultantValueRows(query.data) : []
   const metrics = useMemo(() => recurringMetrics(history), [history])
+  const weightFactor =
+    consultantFactor(leaderboardQuery.data, 'weightFactor') ??
+    (query.data ? consultantFactor(query.data, 'weightFactor') : null)
+  const valueFactor =
+    consultantFactor(leaderboardQuery.data, 'valueFactor') ??
+    (query.data ? consultantFactor(query.data, 'valueFactor') : null)
+  const dailyOsmosisRank = consultantFactor(leaderboardQuery.data, 'dailyOsmosisRank')
   return (
     <Panel
       title="Consultant Metrics"
@@ -473,8 +490,8 @@ function ConsultantSummaryPanel({
           variant="ghost"
           aria-label="Refresh consultant metrics"
           title="Refresh consultant metrics"
-          loading={query.isFetching}
-          onClick={() => void query.refetch()}
+          loading={query.isFetching || leaderboardQuery.isFetching}
+          onClick={() => void Promise.all([query.refetch(), leaderboardQuery.refetch()])}
         >
           {!query.isFetching && <RefreshCwIcon aria-hidden />}
         </Button>
@@ -485,12 +502,31 @@ function ConsultantSummaryPanel({
       ) : query.isError ? (
         <ErrorNotice error={query.error} title="Consultant metrics could not load" />
       ) : history.length ? (
-        <QuarterHistoryChart
-          metrics={metrics}
-          history={history}
-        />
+        <QuarterHistoryChart metrics={metrics} history={history} />
       ) : (
         <Empty title="No consultant metrics returned" />
+      )}
+      {(query.data || leaderboardQuery.data) && (
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Metric
+            boxed
+            label="Weight Factor"
+            value={weightFactor ?? '—'}
+            hint={weightFactor === null ? 'Not returned by BRAIN' : undefined}
+          />
+          <Metric
+            boxed
+            label="Value Factor"
+            value={valueFactor ?? '—'}
+            hint={valueFactor === null ? 'Not returned by BRAIN' : undefined}
+          />
+          <Metric
+            boxed
+            label="Daily Osmosis Rank"
+            value={dailyOsmosisRank ?? '—'}
+            hint={dailyOsmosisRank === null ? 'Not returned by BRAIN' : undefined}
+          />
+        </div>
       )}
       <Disclosure
         summary={
@@ -652,6 +688,38 @@ type ConsultantValueRow = { path: string; value: string }
 
 const humanizeKey = (key: string) => key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replaceAll('_', ' ')
 
+function consultantFactor(summary: unknown, key: string): string | null {
+  const expected = key.replaceAll(/[^a-z0-9]/gi, '').toLowerCase()
+  const find = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const found = find(item)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    if (value && typeof value === 'object') {
+      const entries = Object.entries(value)
+      const match = entries.find(
+        ([name, child]) =>
+          name.replaceAll(/[^a-z0-9]/gi, '').toLowerCase() === expected &&
+          (typeof child === 'number' || typeof child === 'string'),
+      )
+      if (match) return match[1]
+      for (const [, child] of entries) {
+        const found = find(child)
+        if (found !== undefined) return found
+      }
+    }
+    return undefined
+  }
+  const result = find(summary)
+  if (typeof result === 'number' && Number.isFinite(result)) {
+    return new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(result)
+  }
+  return typeof result === 'string' ? result : null
+}
+
 function consultantValueRows(summary: unknown): ConsultantValueRow[] {
   const rows: ConsultantValueRow[] = []
   const formatValue = (value: unknown) => {
@@ -722,10 +790,7 @@ function QuarterHistoryChart({
   const chartRef = useRef<IChartApi | null>(null)
   const rawModeRef = useRef(false)
   const seriesControls = useRef(
-    new Map<
-      string,
-      { setMode: (raw: boolean) => void; setVisible: (visible: boolean) => void }
-    >(),
+    new Map<string, { setMode: (raw: boolean) => void; setVisible: (visible: boolean) => void }>(),
   )
   const [hiddenMetrics, setHiddenMetrics] = useState<Set<string>>(() => new Set())
   const hiddenMetricsRef = useRef(hiddenMetrics)
@@ -782,8 +847,7 @@ function QuarterHistoryChart({
       const high = Math.max(...finiteValues)
       const series = chart.addSeries(LineSeries, {
         color: metricColor(metric, metrics),
-        priceScaleId:
-          rawModeRef.current && metric.key === COMMUNITY_METRIC_KEY ? 'left' : 'right',
+        priceScaleId: rawModeRef.current && metric.key === COMMUNITY_METRIC_KEY ? 'left' : 'right',
         lineWidth: 1,
         pointMarkersVisible: true,
         pointMarkersRadius: 4,
@@ -800,37 +864,38 @@ function QuarterHistoryChart({
           : [{ time: startDate as Time, value }]
       })
       const normalizedPoints = history.flatMap((quarter, index) => {
-          const startDate = quarter.quarter?.startDate
-          if (!startDate) return []
-          const time = startDate as Time
-          const value = values[index]
-          if (value === null || value === undefined) return [{ time }]
-          const relative = high === low ? 50 : ((value - low) / (high - low)) * 100
-          return [{ time, value: relative }]
+        const startDate = quarter.quarter?.startDate
+        if (!startDate) return []
+        const time = startDate as Time
+        const value = values[index]
+        if (value === null || value === undefined) return [{ time }]
+        const relative = high === low ? 50 : ((value - low) / (high - low)) * 100
+        return [{ time, value: relative }]
       })
-          const usesRawValues =
-            rawModeRef.current &&
-            (RAW_PERFORMANCE_KEYS.has(metric.key) || metric.key === COMMUNITY_METRIC_KEY)
-          series.setData(usesRawValues ? rawPoints : normalizedPoints)
-          series.applyOptions({ visible: !hiddenMetricsRef.current.has(metric.key) })
+      const usesRawValues =
+        rawModeRef.current &&
+        (RAW_PERFORMANCE_KEYS.has(metric.key) || metric.key === COMMUNITY_METRIC_KEY)
+      series.setData(usesRawValues ? rawPoints : normalizedPoints)
+      series.applyOptions({ visible: !hiddenMetricsRef.current.has(metric.key) })
       seriesControls.current.set(metric.key, {
-            setMode: (raw) => {
-              const usesRaw = raw && (RAW_PERFORMANCE_KEYS.has(metric.key) || metric.key === COMMUNITY_METRIC_KEY)
-              series.applyOptions({
-                priceScaleId: raw && metric.key === COMMUNITY_METRIC_KEY ? 'left' : 'right',
-              })
-              series.setData(usesRaw ? rawPoints : normalizedPoints)
-            },
+        setMode: (raw) => {
+          const usesRaw =
+            raw && (RAW_PERFORMANCE_KEYS.has(metric.key) || metric.key === COMMUNITY_METRIC_KEY)
+          series.applyOptions({
+            priceScaleId: raw && metric.key === COMMUNITY_METRIC_KEY ? 'left' : 'right',
+          })
+          series.setData(usesRaw ? rawPoints : normalizedPoints)
+        },
         setVisible: (visible) => series.applyOptions({ visible }),
       })
     }
     chart.priceScale('right').setAutoScale(rawModeRef.current)
     if (!rawModeRef.current) chart.priceScale('right').setVisibleRange({ from: 0, to: 100 })
-        chart.priceScale('left').applyOptions({
-          visible: rawModeRef.current && !hiddenMetricsRef.current.has(COMMUNITY_METRIC_KEY),
-          autoScale: true,
-          borderVisible: true,
-        })
+    chart.priceScale('left').applyOptions({
+      visible: rawModeRef.current && !hiddenMetricsRef.current.has(COMMUNITY_METRIC_KEY),
+      autoScale: true,
+      borderVisible: true,
+    })
     chart.timeScale().fitContent()
     return () => {
       seriesVisibility.current.clear()
@@ -936,7 +1001,7 @@ function QuarterHistoryChart({
           ? 'Performance uses the right scale; Community Activity uses the left scale.'
           : rawPerformanceMode
             ? 'The four performance lines share one scale in their original values.'
-          : 'Each line is scaled independently from 0 to 100 across available quarters; legend values show the original metric.'}
+            : 'Each line is scaled independently from 0 to 100 across available quarters; legend values show the original metric.'}
       </p>
       <div
         ref={element}
@@ -1025,7 +1090,9 @@ function SubmittedAlphaSheet({
       ) : alpha ? (
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center gap-2">
-            {alpha.type && <Badge tone={alpha.type === 'SUPER' ? 'profit' : 'muted'}>{alpha.type}</Badge>}
+            {alpha.type && (
+              <Badge tone={alpha.type === 'SUPER' ? 'profit' : 'muted'}>{alpha.type}</Badge>
+            )}
             <Badge tone="outline">{alpha.status ?? 'UNKNOWN'}</Badge>
             {alpha.stage && <Badge tone="muted">{alpha.stage}</Badge>}
             {alpha.dateSubmitted && (
@@ -1067,13 +1134,7 @@ function SubmittedAlphaSheet({
             <Button
               size="sm"
               variant="secondary"
-              render={
-                <a
-                  href={alpha.brainUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                />
-              }
+              render={<a href={alpha.brainUrl} target="_blank" rel="noopener noreferrer" />}
             >
               Open in BRAIN
             </Button>
