@@ -1453,26 +1453,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/llm/ollama/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Ollama Status
-         * @description Check that the local Ollama model answers a short generation request.
-         */
-        get: operations["ollama_status_api_llm_ollama_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/llm/prompts": {
         parameters: {
             query?: never;
@@ -1505,8 +1485,8 @@ export interface paths {
          * Providers
          * @description Every assistant that can answer, and how to connect to it.
          *
-         *     Hosted choices have a free tier and Ollama runs locally — the assistant is optional here,
-         *     so asking for payment details would turn a convenience into a purchase decision.
+         *     Hosted choices have a free tier — the assistant is optional here, so asking for payment
+         *     details would turn a convenience into a purchase decision.
          */
         get: operations["providers_api_llm_providers_get"];
         put?: never;
@@ -4323,19 +4303,6 @@ export interface components {
             error: string | null;
             /** Models */
             models: string[];
-        };
-        /** OllamaStatus */
-        OllamaStatus: {
-            /** Error */
-            error: string | null;
-            /** Model */
-            model: string;
-            /** Modelavailable */
-            modelAvailable: boolean;
-            /** Reachable */
-            reachable: boolean;
-            /** Working */
-            working: boolean;
         };
         /** OperatorDoc */
         OperatorDoc: {
@@ -8850,26 +8817,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    ollama_status_api_llm_ollama_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OllamaStatus"];
                 };
             };
         };

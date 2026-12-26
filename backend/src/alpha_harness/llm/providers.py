@@ -1,11 +1,10 @@
 """Which assistants can answer, and how to connect to each.
 
-Hosted providers here have a **free tier that needs no card**; Ollama runs locally. That is
-the whole selection rule: the assistant is optional, so a provider that asks for payment
-details first turns an optional convenience into a purchase decision.
+Hosted providers here have a **free tier that needs no card**. That is the whole selection
+rule: the assistant is optional, so a provider that asks for payment details first turns an
+optional convenience into a purchase decision.
 
-Hosted providers speak the OpenAI chat-completions protocol. Ollama uses its native chat
-endpoint so local thinking can be disabled for predictable JSON responses.
+Providers speak the OpenAI chat-completions protocol.
 
 **A key only ever answers for its own provider**, so rotation filters on provider before it
 looks at budget.
@@ -67,14 +66,6 @@ PROVIDERS: dict[str, Provider] = {
         onboarding_url="https://aistudio.google.com/apikey",
         limits_url="https://aistudio.google.com/rate-limit",
         key_hint="AIza…",
-    ),
-    "ollama": Provider(
-        id="ollama",
-        label="Ollama",
-        base_url="http://127.0.0.1:11434/v1",
-        onboarding_url="https://ollama.com/download",
-        limits_url="https://docs.ollama.com/api/openai-compatibility",
-        key_hint="ollama",
     ),
     "groq": Provider(
         id="groq",

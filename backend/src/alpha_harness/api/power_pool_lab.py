@@ -24,7 +24,6 @@ from ..labs.launch import (
 )
 from ..labs.params import POWER_POOL_SAMPLER, PowerPoolParams
 from ..llm.prompts import POWER_POOL_LAB
-from ..llm.registry import BASE_MODEL_REF
 from ..llm.text import estimate_tokens
 from ..schemas import Out
 from .deps import State, refuse
@@ -99,11 +98,7 @@ async def _models(state: Any) -> list[dict[str, Any]]:
 @router.get("/options")
 async def options(state: State) -> PowerPoolOptions:
     models = await _models(state)
-    default_model = (
-        BASE_MODEL_REF
-        if any(model["ref"] == BASE_MODEL_REF for model in models)
-        else models[0]["ref"] if models else None
-    )
+    default_model = models[0]["ref"] if models else None
     return PowerPoolOptions.model_validate(
         {
             "models": models,

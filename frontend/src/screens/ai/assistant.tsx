@@ -39,8 +39,6 @@ import { SplitPane } from '@/ui/panels'
 import { ScopePicker } from '@/ui/scope-picker'
 import { useKeys, useProviderLabel } from './shared'
 
-const BASE_MODEL_REF = 'ollama:qwen3.5:4b'
-
 export function Assistant({ threadId }: { threadId: number | null }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -87,7 +85,6 @@ export function Assistant({ threadId }: { threadId: number | null }) {
     .map((m) => ({ value: m.ref, label: `${m.id} · ${providerLabel(m.provider)}` }))
   const modelValue =
     (model && modelItems.some((m) => m.value === model) ? model : null) ??
-    modelItems.find((m) => m.value === BASE_MODEL_REF)?.value ??
     modelItems[0]?.value ??
     null
   const reasoningValue = reasoning ?? options.data?.defaultReasoning ?? 'normal'

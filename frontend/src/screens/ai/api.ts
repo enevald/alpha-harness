@@ -39,7 +39,6 @@ export interface SetModelRequest {
 }
 
 export type KeyCheck = Schemas['KeyWorks'] | Schemas['KeyFailed']
-export type OllamaStatus = Schemas['OllamaStatus']
 export type PromptInfo = Schemas['PromptInfo']
 export type Reasoning = Schemas['ChatOptions']['defaultReasoning']
 export type ChatOptions = Schemas['ChatOptions']
@@ -87,7 +86,6 @@ export interface DownloadedScope {
 
 export const llm = {
   providers: () => http.get<LLMProvidersResponse>('/api/llm/providers'),
-  ollamaStatus: () => http.get<OllamaStatus>('/api/llm/ollama/status'),
   models: () => http.get<LLMModels>('/api/llm/models'),
   /** Sets a model up, or changes its limits. 400 llm_error when the id is another provider's. */
   setModel: (body: SetModelRequest) => http.put<LLMModel>('/api/llm/models', body),

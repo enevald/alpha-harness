@@ -32,8 +32,6 @@ log = structlog.get_logger(__name__)
 
 #: Tokens one Power Pool prompt may spend on fields when its model names no ceiling.
 DEFAULT_PROMPT_TOKENS = 40_000
-DEFAULT_OLLAMA_PROMPT_TOKENS = 10_000
-BASE_MODEL_REF = "ollama:qwen3.5:4b"
 
 
 def model_ref(provider: str, model_id: str) -> str:
@@ -65,13 +63,7 @@ class ModelInfo:
 
     @property
     def prompt_tokens(self) -> int:
-        if self.max_prompt_tokens is not None:
-            return self.max_prompt_tokens
-        return (
-            DEFAULT_OLLAMA_PROMPT_TOKENS
-            if self.provider == "ollama"
-            else DEFAULT_PROMPT_TOKENS
-        )
+        return self.max_prompt_tokens or DEFAULT_PROMPT_TOKENS
 
 
 class LLMModels(Out):
@@ -102,7 +94,9 @@ class ModelRegistry:
     async def load(self) -> None:
         async with self.db.session() as session:
             rows = (await session.scalars(select(LLMModel))).all()
-        self._models = {info.ref: info for info in map(_info, rows)}
+        self._models = {
+            info.ref: info for info in map(_info, rows) if info.provider in providers.PROVIDERS
+        }
 
     # -- reading ---------------------------------------------------------
 

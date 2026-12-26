@@ -20,9 +20,8 @@ from openai import DefaultAsyncHttpxClient
 from ..schemas import camel_dict
 from .budget import Ledger
 from .keys import BudgetExhaustedError, KeyStore, LLMError
-from .openai_compat import OLLAMA_CONTEXT_TOKENS, OpenAICompatible, ProviderError
+from .openai_compat import OpenAICompatible, ProviderError
 from .providers import PROVIDERS
-from .registry import BASE_MODEL_REF
 from .text import estimate_tokens
 
 if TYPE_CHECKING:
@@ -36,9 +35,6 @@ log = structlog.get_logger(__name__)
 
 #: How long a single generation may take before we give up on it.
 TIMEOUT_SECONDS = 180.0
-OLLAMA_CHECK_TIMEOUT_SECONDS = 5.0
-OLLAMA_GENERATION_TEST_TIMEOUT_SECONDS = 60.0
-OLLAMA_MODEL = "qwen3.5:4b"
 
 
 @dataclass(slots=True)
@@ -157,10 +153,7 @@ class LLMService:
         spec = PROVIDERS.get(provider)
         if spec is None:
             raise LLMError(f"{provider!r} is not a provider this application knows.")
-        native_chat_url = (
-            f"{spec.base_url.removesuffix('/v1')}/api/chat" if provider == "ollama" else None
-        )
-        return OpenAICompatible(spec.base_url, secret, self._http, native_chat_url)
+        return OpenAICompatible(spec.base_url, secret, self._http)
 
     def _model(self, ref: str | None) -> ModelInfo:
         """The model asked for, or the configured base model and then budget fallback."""
@@ -168,7 +161,7 @@ class LLMService:
             models = self.registry.all()
             if not models:
                 raise LLMError("No model is set up yet. Set one up under LLM Integration › Models.")
-            return self.registry.get(BASE_MODEL_REF) or models[0]
+            return models[0]
         model = self.registry.get(ref)
         if model is None:
             raise LLMError(f"{ref} is not set up. Set it up under LLM Integration › Models.")
@@ -229,9 +222,6 @@ class LLMService:
                             temperature=sampling,
                             schema=schema,
                             reasoning_effort=effort,
-                            context_tokens=(
-                                OLLAMA_CONTEXT_TOKENS if model.provider == "ollama" else None
-                            ),
                         ),
                         timeout=TIMEOUT_SECONDS,
                     )
@@ -299,61 +289,8 @@ class LLMService:
         query = {"limit": 1000} if provider == "anthropic" else {}
         return await self._client(provider, secret).models(**query)
 
-    async def _ollama_generation_error(self) -> str | None:
-        try:
-            text, _ = await asyncio.wait_for(
-                self._client("ollama", "ollama").generate(
-                    model=OLLAMA_MODEL,
-                    system='Return a JSON object with the field "status" set to "ok".',
-                    user='Reply with {"status":"ok"}.',
-                    temperature=None,
-                    schema=None,
-                    context_tokens=OLLAMA_CONTEXT_TOKENS,
-                ),
-                timeout=OLLAMA_GENERATION_TEST_TIMEOUT_SECONDS,
-            )
-        except TimeoutError:
-            return (
-                f"The local model did not answer within "
-                f"{OLLAMA_GENERATION_TEST_TIMEOUT_SECONDS:.0f} seconds."
-            )
-        except Exception as exc:  # noqa: BLE001
-            return str(exc)[:300]
-        return None if text.strip() else "Ollama returned an empty response."
-
-    async def ollama_status(self) -> dict[str, Any]:
-        """Check that Ollama can answer a tiny local generation request."""
-        try:
-            names = await asyncio.wait_for(
-                self._client("ollama", "ollama").models(), timeout=OLLAMA_CHECK_TIMEOUT_SECONDS
-            )
-        except Exception as exc:  # noqa: BLE001
-            return {
-                "reachable": False,
-                "model": OLLAMA_MODEL,
-                "model_available": False,
-                "working": False,
-                "error": str(exc)[:300],
-            }
-        if OLLAMA_MODEL not in names:
-            return {
-                "reachable": True,
-                "model": OLLAMA_MODEL,
-                "model_available": False,
-                "working": False,
-                "error": None,
-            }
-        error = await self._ollama_generation_error()
-        return {
-            "reachable": True,
-            "model": OLLAMA_MODEL,
-            "model_available": True,
-            "working": error is None,
-            "error": error,
-        }
-
     async def check_key(self, key_id: int) -> dict[str, Any]:
-        """Confirm a key works by listing models and, for Ollama, generating a short reply."""
+        """Confirm a key works by listing models."""
         row = await self.keys.get(key_id)
         provider = str(getattr(row, "provider", "google") or "google")
         try:
@@ -362,16 +299,6 @@ class LLMService:
         except Exception as exc:  # noqa: BLE001
             await self.keys.mark(key_id, error=str(exc)[:300])
             return {"keyId": key_id, "ok": False, "error": str(exc)[:300]}
-
-        if provider == "ollama":
-            error = (
-                f"{OLLAMA_MODEL} is not installed in Ollama. Run `ollama run {OLLAMA_MODEL}`."
-                if OLLAMA_MODEL not in names
-                else await self._ollama_generation_error()
-            )
-            if error is not None:
-                await self.keys.mark(key_id, error=error)
-                return {"keyId": key_id, "ok": False, "error": error}
 
         await self.keys.mark(key_id)
         return {"keyId": key_id, "ok": True, "models": len(names)}

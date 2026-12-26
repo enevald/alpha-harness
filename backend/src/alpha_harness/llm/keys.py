@@ -135,6 +135,8 @@ class KeyStore:
         clean = key.strip()
         if not clean:
             raise LLMError("That key is empty.")
+        if provider not in providers.PROVIDERS:
+            raise LLMError(f"{provider!r} is not a provider this application knows.")
         # A free tier stops on its own; a paid account stops when told to. Refusing the key
         # outright is the only point at which the app can be sure it was told — afterwards
         # the key is stored, and anything that reads it can spend money.
@@ -171,7 +173,8 @@ class KeyStore:
 
     async def list_keys(self) -> list[ApiKey]:
         async with self.db.session() as session:
-            return list((await session.scalars(select(ApiKey).order_by(ApiKey.id))).all())
+            rows = (await session.scalars(select(ApiKey).order_by(ApiKey.id))).all()
+        return [row for row in rows if row.provider in providers.PROVIDERS]
 
     async def get(self, key_id: int) -> ApiKey | None:
         async with self.db.session() as session:
